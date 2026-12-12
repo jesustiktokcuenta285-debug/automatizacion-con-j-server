@@ -1,6 +1,6 @@
 // Automatización con J - small server
 // Keeps the TikTok client secret on the server and forwards requests to the
-// official TikTok API. Tokens are never stored here: the browser keeps them.
+// official TikTok and Facebook APIs. Tokens are never stored here: the browser keeps them.
 const express = require('express');
 const cors = require('cors');
 const multer = require('multer');
@@ -117,6 +117,65 @@ app.post('/status', async (req, res) => {
   const t = bearer(req); if (!t) return res.status(401).json({ error: 'no_token' });
   try { res.json(await tiktok('/post/publish/status/fetch/', t, { publish_id: req.body.publish_id })); }
   catch (e) { res.status(500).json({ error: String(e) }); }
+});
+
+
+// ---------- Facebook Pages (Reels and videos) ----------
+// The browser signs in with Facebook and sends the Page token with each
+// request. Nothing is stored here.
+const FB = 'https://graph.facebook.com/v23.0';
+
+async function fbPost(url, params) {
+  const r = await fetch(url, { method: 'POST', body: new URLSearchParams(params) });
+  return r.json();
+}
+
+// Publish a Reel or a regular video to a Facebook Page
+app.post('/fb/publish', upload.single('video'), async (req, res) => {
+  const t = bearer(req); if (!t) return res.status(401).json({ error: { message: 'no_token' } });
+  const file = req.file; if (!file) return res.status(400).json({ error: { message: 'no_video' } });
+  const pageId = String(req.body.page_id || '');
+  if (!/^[0-9]+$/.test(pageId)) { fs.unlink(file.path, () => {}); return res.status(400).json({ error: { message: 'bad_page' } }); }
+  const description = req.body.description || '';
+  try {
+    if (req.body.kind === 'video') {
+      const form = new FormData();
+      form.append('access_token', t);
+      form.append('description', description);
+      form.append('source', new Blob([fs.readFileSync(file.path)], { type: file.mimetype || 'video/mp4' }), file.originalname || 'video.mp4');
+      const r = await fetch('https://graph-video.facebook.com/v23.0/' + pageId + '/videos', { method: 'POST', body: form });
+      const d = await r.json();
+      if (!d.id) return res.status(400).json(d);
+      return res.json({ video_id: d.id, kind: 'video' });
+    }
+    // Reel: start, upload, finish
+    const start = await fbPost(FB + '/' + pageId + '/video_reels', { upload_phase: 'start', access_token: t });
+    if (!start.video_id) return res.status(400).json(start);
+    const up = await fetch('https://rupload.facebook.com/video-upload/v23.0/' + start.video_id, {
+      method: 'POST',
+      headers: { Authorization: 'OAuth ' + t, offset: '0', file_size: String(file.size) },
+      body: fs.readFileSync(file.path)
+    });
+    const upd = await up.json();
+    if (!upd.success) return res.status(400).json(upd.error ? upd : { error: { message: 'upload_failed' } });
+    const fin = await fbPost(FB + '/' + pageId + '/video_reels', {
+      upload_phase: 'finish', video_id: start.video_id, video_state: 'PUBLISHED', description, access_token: t
+    });
+    if (!fin.success) return res.status(400).json(fin);
+    res.json({ video_id: start.video_id, kind: 'reel' });
+  } catch (e) { res.status(500).json({ error: { message: String(e) } }); }
+  finally { fs.unlink(file.path, () => {}); }
+});
+
+// Check how a Facebook video is doing
+app.post('/fb/status', async (req, res) => {
+  const t = bearer(req); if (!t) return res.status(401).json({ error: { message: 'no_token' } });
+  const id = String(req.body.video_id || '');
+  if (!/^[0-9]+$/.test(id)) return res.status(400).json({ error: { message: 'bad_video' } });
+  try {
+    const r = await fetch(FB + '/' + id + '?fields=status,permalink_url&access_token=' + encodeURIComponent(t));
+    res.json(await r.json());
+  } catch (e) { res.status(500).json({ error: { message: String(e) } }); }
 });
 
 app.listen(PORT, () => console.log('Automatización con J server on port ' + PORT));
