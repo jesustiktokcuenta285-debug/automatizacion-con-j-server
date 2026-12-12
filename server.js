@@ -1,6 +1,7 @@
 // Automatización con J - small server
 // Keeps the TikTok client secret on the server and forwards requests to the
-// official TikTok and Facebook APIs. Tokens are never stored here: the browser keeps them.
+// official TikTok and Facebook APIs. For direct posts the browser keeps the tokens;
+// scheduled posting (scheduler.js) stores encrypted tokens in Supabase.
 const express = require('express');
 const cors = require('cors');
 const multer = require('multer');
@@ -177,5 +178,8 @@ app.post('/fb/status', async (req, res) => {
     res.json(await r.json());
   } catch (e) { res.status(500).json({ error: { message: String(e) } }); }
 });
+
+// Scheduled posting (queue + approval). Only active once Supabase keys are set.
+require('./scheduler')(app, upload);
 
 app.listen(PORT, () => console.log('Automatización con J server on port ' + PORT));

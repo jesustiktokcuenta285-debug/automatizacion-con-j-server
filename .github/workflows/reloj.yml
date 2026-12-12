@@ -1,0 +1,15 @@
+name: Reloj de publicaciones
+# Wakes the free Render server every 10 minutes so approved videos go out on time.
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Wake the server and publish what is due
+        run: |
+          curl -s -m 30 https://automatizacion-con-j.onrender.com/ || true
+          sleep 20
+          curl -s -m 900 -X POST https://automatizacion-con-j.onrender.com/sched/tick || true
